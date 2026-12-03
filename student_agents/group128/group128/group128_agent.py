@@ -23,7 +23,7 @@ class Group128Agent(agents.BaseAgent):
     """
     def __init__(self, *args, **kwargs):
         super(Group128Agent, self).__init__(*args, **kwargs)
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = torch.device("cpu")  # possibly change to cuda if too slow
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
         model_file = os.path.join(base_dir, 'resources', 'model.pt')

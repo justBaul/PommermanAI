@@ -14,10 +14,10 @@ import random
 import os
 import numpy as np
 
-from learning_agent import util
-from learning_agent.net_input import featurize_simple
-from learning_agent.net_architecture import DQN
-from learning_agent.replay_memory import ReplayMemory, Transition
+from group128 import util
+from group128.net_input import featurize_simple
+from group128.net_architecture import DQN
+from group128.replay_memory import ReplayMemory, Transition
 
 
 def select_action(policy_network: torch.nn.Module, device: torch.device, obs: torch.Tensor,
@@ -227,5 +227,5 @@ def train(device_name: str = "cuda",
 
 
 if __name__ == "__main__":
-    model = os.path.join("learning_agent", "resources")
-    train(device_name='cpu', model_folder=model)
+    model = os.path.join("group128", "resources")
+    train(device_name='cuda', model_folder=model, print_n_epochs=50, save_n_epochs=50,)

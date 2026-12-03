@@ -5,6 +5,9 @@ from pommerman import agents
 import os
 
 from student_agents.learning_agent.learning_agent import learning_agent
+from student_agents.very_simple_agent.very_simple_agent import very_simple_agent
+from group128.group128_agent import Group128Agent
+from student_agents.very_simple_agent.very_simple_agent.very_simple_agent import VerySimpleAgent
 
 
 def main():
@@ -14,9 +17,11 @@ def main():
 
     # Create a set of agents
     agent_list = [
+        Group128Agent(),
         agents.SimpleAgent(),
+        # VerySimpleAgent(),
         # agents.SimpleAgent(),
-        learning_agent.LearningAgent(),
+        # learning_agent.LearningAgent(),
     ]
     # Make the "Free-For-All" environment using the agent list
     env = pommerman.make('PommeFFACompetition-v0', agent_list, render_mode='human')
