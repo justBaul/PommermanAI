@@ -21,16 +21,17 @@ from group128.replay_memory import ReplayMemory, Transition
 
 
 def select_action(policy_network: torch.nn.Module, device: torch.device, obs: torch.Tensor,
-                  eps: float, n_actions: int) -> torch.Tensor:
+                  eps: float, n_actions: int, mask: np.ndarray = np.array([True] * 6)) -> torch.Tensor:
     # choose a random action with probability 'eps'
     sample = random.random()
+    mask_tensor = torch.tensor(mask, device=device)
     if sample > eps:
         with torch.no_grad():
             # return action with highest q-value (expected reward of an action in a particular state)
-            return policy_network(obs.to(device)).max(1)[1].view(1, 1).cpu()
+            return policy_network(obs.to(device)).masked_fill(~mask_tensor, float("-inf")).argmax().view(1, 1).cpu()
     else:
         # return random action
-        return torch.tensor([[random.randrange(n_actions)]], dtype=torch.long)
+        return torch.tensor([[random.choice(np.where(mask)[0])]], device=device, dtype=torch.long).cpu()
 
 
 def optimize_model(optimizer: torch.optim.Optimizer,
@@ -55,6 +56,8 @@ def optimize_model(optimizer: torch.optim.Optimizer,
     actions = torch.cat(batch.last_action).to(device)
     rewards = torch.cat(batch.reward).to(device)
     current_states = torch.cat(batch.current_state).to(device)
+    current_action_masks = torch.as_tensor(
+        np.stack(batch.current_action_mask), device=device, dtype=torch.bool)
     terminal = torch.cat(batch.terminal).to(device)
     non_terminal = torch.tensor(tuple(map(lambda s: not s,
                                           batch.terminal)), device=device, dtype=torch.bool)
@@ -64,7 +67,9 @@ def optimize_model(optimizer: torch.optim.Optimizer,
 
     # estimate max_a' Q(s, a') by the target net
     # detach, because we do not need gradients here
-    agent_reward_per_action = target_network(current_states).max(1)[0].detach()
+    current_q_values = target_network(current_states)
+    current_q_values = current_q_values.masked_fill(~current_action_masks, float("-inf"))
+    agent_reward_per_action = current_q_values.max(1)[0].detach()
 
     # calculating r + gamma * max_a' Q(s, a'), which serves as target value
     agents_expected_reward = torch.zeros(batch_size, device=device)
@@ -174,8 +179,11 @@ def train(device_name: str = "cuda",
         # decrease epsilon over time
         if len(replay_memory) > min_memory_size and epsilon > eps_end:
             epsilon -= eps_dec
+
+        action_mask = util.action_mask(obs_trainee)
+
         action = select_action(policy_network, device, obs_trainee_featurized,
-                               epsilon, env.action_space.n)
+                               epsilon, env.action_space.n, action_mask)
 
         # taking a step in the environment by providing actions of both agents
         actions = np.zeros(2)
@@ -184,12 +192,14 @@ def train(device_name: str = "cuda",
         actions[opponent_id] = opponent.act(obs_opponent, env.action_space.n)
         current_state, reward, terminal, truncated, info = env.step(list(np.array(actions, dtype=np.integer)))
         obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
+        next_action_mask = util.action_mask(current_state[trainee_id])
 
         # preparing transition (s, a, r, s', terminal) to be stored in replay buffer
         reward = float(reward[trainee_id])
         reward = torch.tensor([reward])
         terminal = torch.tensor([terminal], dtype=torch.bool)
-        replay_memory.push(obs_trainee_featurized, action, reward, obs_trainee_featurized_next, terminal)
+        replay_memory.push(obs_trainee_featurized, action, reward,
+                           obs_trainee_featurized_next, terminal, next_action_mask)
 
         # optimize model if minimum size of replay memory is filled
         if len(replay_memory) > min_memory_size:

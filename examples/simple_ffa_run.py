@@ -18,6 +18,7 @@ def main():
     # Create a set of agents
     agent_list = [
         Group128Agent(),
+        # CustomAgent(),
         agents.SimpleAgent(),
         # VerySimpleAgent(),
         # agents.SimpleAgent(),
@@ -60,6 +61,13 @@ def main():
         print('Episode {} finished'.format(i_episode))
     env.close()
 
+class CustomAgent(agents.BaseAgent):
+    """A custom agent that uses the Group128Agent's act method."""
+    def __init__(self):
+        super().__init__()
+
+    def act(self, obs, action_space):
+        return 5 # this guy might be suicidal
 
 if __name__ == '__main__':
     main()

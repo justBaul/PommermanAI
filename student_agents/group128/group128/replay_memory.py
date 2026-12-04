@@ -3,7 +3,8 @@ from collections import namedtuple
 from typing import List
 
 Transition = namedtuple('Transition',
-                        ('last_state', 'last_action', 'reward', 'current_state', 'terminal'))
+                        ('last_state', 'last_action', 'reward', 'current_state',
+                         'terminal', 'current_action_mask'))
 
 
 class ReplayMemory(object):

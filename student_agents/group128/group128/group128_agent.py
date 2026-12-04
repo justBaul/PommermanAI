@@ -8,8 +8,16 @@ from pommerman import agents
 
 from . import net_input
 from . import net_architecture
+from . import util
 
-
+ACTION_NAMES = {
+    0: "Stop",
+    1: "Up",
+    2: "Down",
+    3: "Left",
+    4: "Right",
+    5: "Bomb"
+}
 
 class Group128Agent(agents.BaseAgent):
     """
@@ -76,7 +84,9 @@ class Group128Agent(agents.BaseAgent):
 
         with torch.no_grad():
             actions: torch.Tensor = self.model(obs_featurized)
-            # TODO: possibly mask nonsensical actions
-            best_action = actions.argmax().item()
+            mask = torch.tensor(util.action_mask(obs)).to(self.device)
+            best_action = actions.masked_fill(~mask, float("-inf")).argmax().item()
+
+        print(f"Agent {self.agent_id} selected action {ACTION_NAMES[int(best_action)]} ({best_action})")
 
         return best_action
