@@ -18,6 +18,7 @@ from group128 import util
 from group128.net_input import featurize_simple
 from group128.net_architecture import DQN
 from group128.replay_memory import ReplayMemory, Transition
+from group128.util import get_custom_reward
 
 
 def select_action(policy_network: torch.nn.Module, device: torch.device, obs: torch.Tensor,
@@ -59,35 +60,51 @@ def optimize_model(optimizer: torch.optim.Optimizer,
     current_action_masks = torch.as_tensor(
         np.stack(batch.current_action_mask), device=device, dtype=torch.bool)
     terminal = torch.cat(batch.terminal).to(device)
-    non_terminal = torch.tensor(tuple(map(lambda s: not s,
-                                          batch.terminal)), device=device, dtype=torch.bool)
+    non_terminal = ~terminal
+
+    # double DQN
+    with torch.no_grad():
+        next_q_policy = policy_network(current_states) # estimate Q(s', a') by the policy network
+        next_q_policy = next_q_policy.masked_fill(~current_action_masks, float("-inf")) # mask invalid actions
+        next_actions = next_q_policy.argmax(1).unsqueeze(1) # select best action, shape (batch_size, 1)
+
+        next_q_target = target_network(current_states) # estimate Q(s', a') by the target network
+        next_q_target = next_q_target.gather(1, next_actions).squeeze(1) # select Q(s', a') of best action, shape (batch_size,)
+
+        targets = rewards + gamma * next_q_target * (~terminal).float() # calculate target values, shape (batch_size,)
+
 
     # estimate q-values ( Q(s,a) ) by the policy network
-    state_action_values = policy_network(previous_states).gather(1, actions)
+    state_action_values: torch.Tensor = policy_network(previous_states).gather(1, actions).squeeze(1)
 
-    # estimate max_a' Q(s, a') by the target net
-    # detach, because we do not need gradients here
-    current_q_values = target_network(current_states)
-    current_q_values = current_q_values.masked_fill(~current_action_masks, float("-inf"))
-    agent_reward_per_action = current_q_values.max(1)[0].detach()
-
-    # calculating r + gamma * max_a' Q(s, a'), which serves as target value
-    agents_expected_reward = torch.zeros(batch_size, device=device)
-    # take only reward if it is a terminal step
-    agents_expected_reward[terminal] = rewards[terminal]
-    agents_expected_reward[non_terminal] = rewards[non_terminal] + \
-        gamma * agent_reward_per_action[non_terminal].squeeze()
+    # # estimate max_a' Q(s, a') by the target net
+    # # detach, because we do not need gradients here
+    # current_q_values = target_network(current_states)
+    # current_q_values = current_q_values.masked_fill(~current_action_masks, float("-inf"))
+    # agent_reward_per_action = current_q_values.max(1)[0].detach()
+    #
+    # # calculating r + gamma * max_a' Q(s, a'), which serves as target value
+    # agents_expected_reward = torch.zeros(batch_size, device=device)
+    # # take only reward if it is a terminal step
+    # agents_expected_reward[terminal] = rewards[terminal]
+    # agents_expected_reward[non_terminal] = rewards[non_terminal] + \
+    #     gamma * agent_reward_per_action[non_terminal].squeeze()
 
     # calculate loss
-    loss = mse_loss(state_action_values, agents_expected_reward.unsqueeze(1))
+    # loss = mse_loss(state_action_values, agents_expected_reward.unsqueeze(1))
+    loss = torch.nn.functional.smooth_l1_loss(state_action_values, targets)
 
     # set gradients to 0
     optimizer.zero_grad()
+
     # calculate new gradients
     loss.backward()
+
     # clip gradients
-    for param in policy_network.parameters():
-        param.grad.data.clamp_(-1, 1)
+    # for param in policy_network.parameters():
+    #     param.grad.data.clamp_(-1, 1)
+    torch.nn.utils.clip_grad_norm_(policy_network.parameters(), max_norm=10.0)
+
     # perform the actual update step
     optimizer.step()
 
@@ -97,7 +114,7 @@ def train(device_name: str = "cuda",
           model_file: str = "model.pt",
           load_model: bool = False,
           save_n_epochs: int = 100,
-          target_update: int = 10,
+          target_update: int = 1000,
           episodes: int = 10000,
           lr: float = 1e-3,
           memory_size: int = 100000,
@@ -118,7 +135,7 @@ def train(device_name: str = "cuda",
         model_file: file that model should be stored to
         load_model: specify if model should be loaded
         save_n_epochs: determines interval how often model is saved
-        target_update: interval to update target network
+        target_update: interval to update target network (in updates)
         episodes: number of episodes to train
         lr: learning rate
         memory_size: maximum size of replay memory
@@ -167,9 +184,12 @@ def train(device_name: str = "cuda",
     replay_memory = ReplayMemory(memory_size)
 
     episode_count = 0
-    reward_count = 0
     # epsilon is needed to control the amount of exploration
     epsilon = eps_start
+
+    update_count = 0
+    cumulative_reward = 0.0
+    wins = 0
 
     # training loop
     while episode_count <= episodes:
@@ -190,12 +210,16 @@ def train(device_name: str = "cuda",
         actions[trainee_id] = action.item()
         # getting action of opponent
         actions[opponent_id] = opponent.act(obs_opponent, env.action_space.n)
-        current_state, reward, terminal, truncated, info = env.step(list(np.array(actions, dtype=np.integer)))
+
+        # calculate custom reward before taking the step
+        custom_reward = get_custom_reward(trainee, obs_trainee, action.item())
+
+        current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
         obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
         next_action_mask = util.action_mask(current_state[trainee_id])
 
-        # preparing transition (s, a, r, s', terminal) to be stored in replay buffer
-        reward = float(reward[trainee_id])
+        # preparing transition (s, a, r, s', terminal, next_action_mask) to be stored in replay buffer
+        reward = float(reward[trainee_id]) + custom_reward
         reward = torch.tensor([reward])
         terminal = torch.tensor([terminal], dtype=torch.bool)
         replay_memory.push(obs_trainee_featurized, action, reward,
@@ -205,13 +229,22 @@ def train(device_name: str = "cuda",
         if len(replay_memory) > min_memory_size:
             optimize_model(optimizer, policy_network, target_network, device,
                            replay_memory, batch_size, gamma)
+            update_count += 1
+
+            # Update the target network, copying all weights and biases in DQN
+            if update_count % target_update == 0:
+                target_network.load_state_dict(policy_network.state_dict())
+
+        # keep track of cumulative reward for the stats
+        cumulative_reward += reward.item()
 
         if terminal:
             episode_count += 1
-            reward_count += reward.item()
             if render:
                 env.render()
             env.close()
+
+            wins += 1 if reward.item() - custom_reward > 0 else 0
 
             # create new randomized environment
             env, trainee, trainee_id, opponent, opponent_id = util.create_training_env()
@@ -224,16 +257,20 @@ def train(device_name: str = "cuda",
                 torch.save(policy_network.state_dict(), model_path)
 
             if episode_count % print_n_epochs == 0:
-                print("Episode: {}, Reward: {}, Epsilon: {}, Memory Size: {}".format(
-                    episode_count, reward_count, epsilon, len(replay_memory)))
-                reward_count = 0
+                # episode, reward, average reward, epsilon, memory size
+                print(f"[EP {episode_count:5d}] R: {cumulative_reward:6.2f}, "
+                      f"avg_R: {cumulative_reward / print_n_epochs:6.2f}, "
+                      f"wr: {(wins / print_n_epochs) * 100:4.1f}%, "
+                      f"ε: {epsilon:.4f}, "
+                      f"mem_size: {len(replay_memory):5d}")
 
-            # Update the target network, copying all weights and biases in DQN
-            if episode_count % target_update == 0:
-                target_network.load_state_dict(policy_network.state_dict())
+                cumulative_reward = 0.0
+                wins = 0
+
         else:
             obs_trainee_featurized = obs_trainee_featurized_next
             obs_opponent = current_state[opponent_id]
+            obs_trainee = current_state[trainee_id]
 
 
 if __name__ == "__main__":

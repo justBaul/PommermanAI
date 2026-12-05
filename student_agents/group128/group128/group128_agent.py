@@ -37,8 +37,8 @@ class Group128Agent(agents.BaseAgent):
         model_file = os.path.join(base_dir, 'resources', 'model.pt')
 
         # load our trained network
-        self.model = net_architecture.DQN(board_size=11, num_boards=7, num_actions=6)
-        self.model.load_state_dict(torch.load(model_file))
+        self.model = net_architecture.DQN(board_size=11, num_boards=12, num_actions=6)
+        self.model.load_state_dict(torch.load(model_file, map_location="cpu", weights_only=True))
         self.model.eval()
 
     def act(self, obs: Dict[str, Any], action_space):
@@ -87,6 +87,7 @@ class Group128Agent(agents.BaseAgent):
             mask = torch.tensor(util.action_mask(obs)).to(self.device)
             best_action = actions.masked_fill(~mask, float("-inf")).argmax().item()
 
-        print(f"Agent {self.agent_id} selected action {ACTION_NAMES[int(best_action)]} ({best_action})")
+        # print(f"Agent {self.agent_id} selected action {ACTION_NAMES[int(best_action)]} ({best_action})")
+        # move this print to the visualization
 
         return best_action

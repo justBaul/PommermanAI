@@ -277,10 +277,9 @@ class Pomme(gym.Env):
                     obs['alive'] = tuple(obs['alive'])
         return tuple(self.observations)
 
-    def _get_rewards(self, actions):
+    def _get_rewards(self):
         return self.model.get_rewards(self._agents, self._game_type,
-                                      self._step_count, self._max_steps,
-                                      self.observations, actions)
+                                      self._step_count, self._max_steps)
 
     def _get_done(self):
         return self.model.get_done(self._agents, self._step_count,
@@ -340,7 +339,7 @@ class Pomme(gym.Env):
 
         terminated = self._get_done()
         obs = self.get_observations()
-        rewards = self._get_rewards(actions)
+        rewards = self._get_rewards()
         info = self._get_info(terminated, rewards)
         
         # Truncated is False for this environment as it has a fixed max_steps
