@@ -68,8 +68,7 @@ class ForwardModel(object):
             next_obs = self.get_observations(
                 board, agents, bombs, is_partially_observable, agent_view_size)
 
-            # we pass more info to the reward function to allow for more complex reward shaping
-            reward = self.get_rewards(agents, game_type, step_count, max_steps, obs, actions)
+            reward = self.get_rewards(agents, game_type, step_count, max_steps)
 
             done = self.get_done(agents, game_type, step_count, max_steps,
                                  training_agent)
@@ -646,7 +645,7 @@ class ForwardModel(object):
             }
 
     @staticmethod
-    def get_rewards(agents, game_type, step_count, max_steps, obs, actions):
+    def get_rewards(agents, game_type, step_count, max_steps):
 
         def any_lst_equal(lst, values):
             '''Checks if list are equal'''
@@ -664,37 +663,7 @@ class ForwardModel(object):
                 return [-1] * 4
             else:
                 # Game running: 0 for alive, -1 for dead.
-                # return [int(agent.is_alive) - 1 for agent in agents]
-
-                # custom reward loop
-                rewards = []
-                for agent in agents:
-                    if agent.is_alive:
-                        reward = 0.0  # base reward
-
-                        action = actions[agent.agent_id]
-                        obs_agent = obs[agent.agent_id]
-
-                        if action == constants.Action.Stop.value: # doing nothing is slightly bad
-                            reward -= 1
-
-                        if action != constants.Action.Bomb.value and not utility.is_valid_direction(obs_agent['board'], obs_agent['position'], action):
-                            reward -= 100
-
-                        if (action != constants.Action.Bomb.value
-                                and utility.is_valid_direction(obs_agent['board'], obs_agent['position'], action)
-                                and utility.position_is_powerup(obs_agent['board'], agent.get_next_position(action))):
-                            reward += 100  # reward for picking up a powerup
-
-                        if action == constants.Action.Bomb.value:
-                            reward += 15
-
-                    else:
-                        reward = -20  # penalty for dying
-
-                    rewards.append(reward)
-
-                return rewards
+                return [int(agent.is_alive) - 1 for agent in agents]
 
         elif game_type == constants.GameType.OneVsOne:
             if len(alive_agents) == 1:
