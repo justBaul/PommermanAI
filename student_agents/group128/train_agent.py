@@ -18,7 +18,7 @@ from group128 import util
 from group128.net_input import featurize_simple
 from group128.net_architecture import DQN
 from group128.replay_memory import ReplayMemory, Transition
-from group128.util import get_custom_reward
+from group128.reward_shaping import RewardShaper
 
 
 def select_action(policy_network: torch.nn.Module, device: torch.device, obs: torch.Tensor,
@@ -190,6 +190,7 @@ def train(device_name: str = "cuda",
     update_count = 0
     cumulative_reward = 0.0
     wins = 0
+    reward_shaper = RewardShaper()
 
     # training loop
     while episode_count <= episodes:
@@ -212,7 +213,7 @@ def train(device_name: str = "cuda",
         actions[opponent_id] = opponent.act(obs_opponent, env.action_space.n)
 
         # calculate custom reward before taking the step
-        custom_reward = get_custom_reward(trainee, obs_trainee, action.item())
+        custom_reward = reward_shaper.get_custom_reward(trainee, obs_trainee, action.item())
 
         current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
         obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
