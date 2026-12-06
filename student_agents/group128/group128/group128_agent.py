@@ -37,7 +37,7 @@ class Group128Agent(agents.BaseAgent):
         model_file = os.path.join(base_dir, 'resources', 'model.pt')
 
         # load our trained network
-        self.model = net_architecture.DQN(board_size=11, num_boards=12, num_actions=6)
+        self.model = net_architecture.DQN(board_size=11, num_boards=net_input.NUM_BOARDS, num_actions=6)
         self.model.load_state_dict(torch.load(model_file, map_location="cpu", weights_only=True))
         self.model.eval()
 

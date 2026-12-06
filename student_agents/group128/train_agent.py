@@ -275,4 +275,5 @@ def train(device_name: str = "cuda",
 
 if __name__ == "__main__":
     model = os.path.join("group128", "resources")
-    train(device_name='cuda', model_folder=model, print_n_epochs=50, save_n_epochs=50,)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    train(device_name=device, model_folder=model, print_n_epochs=50, save_n_epochs=50,)
