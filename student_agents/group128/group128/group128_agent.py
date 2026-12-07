@@ -8,6 +8,8 @@ from pommerman import agents
 
 from . import net_input, net_architecture, util
 from .action_filter import action_mask
+from .reward_shaping import RewardShaper
+
 
 class Group128Agent(agents.BaseAgent):
     """
@@ -30,6 +32,9 @@ class Group128Agent(agents.BaseAgent):
         self.model = net_architecture.DQN(board_size=11, num_boards=net_input.NUM_BOARDS, num_actions=6)
         self.model.load_state_dict(torch.load(model_file, map_location="cpu", weights_only=True))
         self.model.eval()
+
+        self.reward_shaper = RewardShaper()
+        self.episode_started = False
 
     def act(self, obs: Dict[str, Any], action_space):
         """
@@ -73,7 +78,15 @@ class Group128Agent(agents.BaseAgent):
         if isinstance(obs, tuple):
             obs = obs[0]
 
-        obs_featurized: torch.Tensor = net_input.featurize_simple(obs).to(self.device)
+        position = tuple(obs['position'])
+        if not self.episode_started:
+            self.reward_shaper.reset_episode(position)
+            self.episode_started = True
+
+        else:
+            self.reward_shaper.recent_positions.append(position)
+
+        obs_featurized: torch.Tensor = net_input.featurize_simple(obs, self.reward_shaper.recent_positions).to(self.device)
 
         with torch.no_grad():
             actions: torch.Tensor = self.model(obs_featurized)
@@ -84,3 +97,6 @@ class Group128Agent(agents.BaseAgent):
         # move this print to the visualization
 
         return best_action
+
+    def episode_end(self, reward):
+        self.episode_started = False

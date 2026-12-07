@@ -166,8 +166,10 @@ def train(device_name: str = "cuda",
     state = env.reset()[0]
     obs_trainee = state[trainee_id]
     obs_opponent = state[opponent_id]
+    reward_shaper = RewardShaper()
+    reward_shaper.reset_episode(obs_trainee['position'])
     # featurize observations, such that they can be fed to a neural network
-    obs_trainee_featurized = featurize_simple(obs_trainee)
+    obs_trainee_featurized = featurize_simple(obs_trainee, reward_shaper.recent_positions)
     obs_size = obs_trainee_featurized.size()
     action_mask = af.action_mask(obs_trainee)  # compute action mask for the first state
 
@@ -199,8 +201,6 @@ def train(device_name: str = "cuda",
     cumulative_bombs = 0
     cumulative_new_tiles = 0
     wins = 0
-    reward_shaper = RewardShaper()
-    reward_shaper.reset_episode(obs_trainee['position'])
 
     # training loop
     while episode_count <= episodes:
@@ -230,7 +230,6 @@ def train(device_name: str = "cuda",
         current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
         steps += 1
 
-        obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
         action_mask = af.action_mask(current_state[trainee_id])
 
         if action.item() == constants.Action.Bomb.value:
@@ -244,6 +243,12 @@ def train(device_name: str = "cuda",
         exploration_reward = reward_shaper.get_exploration_reward(
             current_state[trainee_id]['position'],
             trainee.is_alive,
+        )
+
+        # Now encode the updated FIFO.
+        obs_trainee_featurized_next = featurize_simple(
+            current_state[trainee_id],
+            reward_shaper.recent_positions,
         )
 
         # preparing transition (s, a, r, s', terminal, action_mask) to be stored in replay buffer
@@ -282,8 +287,8 @@ def train(device_name: str = "cuda",
             state = env.reset()[0]
             obs_trainee = state[trainee_id]
             obs_opponent = state[opponent_id]
-            obs_trainee_featurized = featurize_simple(obs_trainee)
             reward_shaper.reset_episode(obs_trainee['position'])
+            obs_trainee_featurized = featurize_simple(obs_trainee, reward_shaper.recent_positions)
 
             if episode_count % save_n_epochs == 0:
                 torch.save(policy_network.state_dict(), model_path)

@@ -3,8 +3,8 @@ import numpy as np
 from typing import Dict, Any
 from pommerman import constants
 
-def featurize_simple(obs: Dict[str, Any]) -> torch.Tensor:
-    np_featurized: np.ndarray = _featurize_simple(obs)
+def featurize_simple(obs: Dict[str, Any], recent_positions) -> torch.Tensor:
+    np_featurized: np.ndarray = _featurize_simple(obs, recent_positions)
     # convert to tensor and send to device
     return torch.tensor(np_featurized).unsqueeze(0)
 
@@ -18,7 +18,7 @@ def one_hot_encode_board(board: np.ndarray, item_values: list[int]) -> np.ndarra
 
     return one_hot_encoded
 
-def _featurize_simple(obs: Dict[str, Any]) -> np.ndarray:
+def _featurize_simple(obs: Dict[str, Any], recent_positions) -> np.ndarray:
     # here we encode the board observations into a structure that can
     # be fed into a convolution neural network
     board_size = len(obs['board'])
@@ -34,6 +34,7 @@ def _featurize_simple(obs: Dict[str, Any]) -> np.ndarray:
     # 15. ammo
     # 16. blast_strength
     # 17. can_kick
+    # 18. recently visited
 
     # encode representation of bombs and flames, normalized to about [0, 1]
     bomb_blast_strength = obs['bomb_blast_strength'].astype(np.float32) / 10.0
@@ -68,6 +69,13 @@ def _featurize_simple(obs: Dict[str, Any]) -> np.ndarray:
     blast_strength = np.full((board_size, board_size), obs['blast_strength'], dtype=np.float32) / 10.0
     can_kick = np.full((board_size, board_size), float(obs['can_kick']), dtype=np.float32)
 
+    recent_plane = np.zeros((board_size, board_size), dtype=np.float32)
+    window_size = recent_positions.maxlen
+
+    for age, (row, col) in enumerate(reversed(recent_positions)):
+        recency = 1.0 - age / window_size
+        recent_plane[row, col] = max(recent_plane[row, col], recency)
+
     # TODO: potential improvement: calculate danger map based on bomb blast strength, life and obstacles
     # instead of direct bomb blast strength and life
 
@@ -82,11 +90,12 @@ def _featurize_simple(obs: Dict[str, Any]) -> np.ndarray:
         *board_item_planes, # unpacking 6 channels
         ammo,
         blast_strength,
-        can_kick
+        can_kick,
+        recent_plane
     ], axis=0)
 
-    assert featurized.shape[0] == 18, f"Expected 18 input planes, got {featurized.shape[0]}"
+    assert featurized.shape[0] == 19, f"Expected 19 input planes, got {featurized.shape[0]}"
 
     return featurized
 
-NUM_BOARDS = 18 # number of input planes for the neural network
+NUM_BOARDS = 19 # number of input planes for the neural network
