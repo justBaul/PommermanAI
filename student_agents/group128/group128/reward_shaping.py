@@ -32,7 +32,8 @@ class RewardShaper:
         if outside_recent_window:
             return self.exploration_reward
 
-        return 0.0
+        else:
+            return (self.exploration_reward * -1) / 2
 
     def get_specific_reward(self, agent: BaseAgent, obs: dict[str, Any], action: int) -> float:
         """
