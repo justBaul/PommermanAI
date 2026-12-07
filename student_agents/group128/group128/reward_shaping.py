@@ -48,8 +48,8 @@ class RewardShaper:
         """
         reward = 0.0
 
-        if action == constants.Action.Stop.value:
-            reward -= 0.005  # Penalize stopping to encourage movement
+        # if action == constants.Action.Stop.value:
+        #     reward -= 0.005  # Penalize stopping to encourage movement
 
         # Penalty for invalid movement? most likely not needed since we have a mask
 

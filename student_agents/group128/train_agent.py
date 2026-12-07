@@ -124,8 +124,8 @@ def train(device_name: str = "cuda",
           min_memory_size: int = 10000,
           render: bool = False,
           eps_start: float = 1.0,
-          eps_end: float = 0.05,
-          eps_dec: float = 3.2e-6, # ~300k steps
+          eps_end: float = 0.15,
+          eps_dec: float = 2e-6, # ~500k steps
           batch_size: int = 128,
           gamma: float = 0.99,
           print_n_epochs: int = 50) -> None:
@@ -227,8 +227,15 @@ def train(device_name: str = "cuda",
         specific_reward = reward_shaper.get_specific_reward(trainee, obs_trainee, action.item())
 
         # the actual env step
-        current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
+        current_state, env_reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
         steps += 1
+
+        env_reward = float(env_reward[trainee_id])
+
+        # timeout handling -
+        timed_out = terminal and env.unwrapped._step_count >= env.unwrapped._max_steps
+        reward = env_reward if not timed_out else 0.0
+        store_terminal = terminal and not timed_out
 
         action_mask = af.action_mask(current_state[trainee_id])
 
@@ -253,11 +260,10 @@ def train(device_name: str = "cuda",
 
         # preparing transition (s, a, r, s', terminal, action_mask) to be stored in replay buffer
         custom_reward = specific_reward + pickup_reward + exploration_reward
-        reward = float(reward[trainee_id]) + custom_reward
-        reward = torch.tensor([reward])
-        terminal = torch.tensor([terminal], dtype=torch.bool)
-        replay_memory.push(obs_trainee_featurized, action, reward,
-                           obs_trainee_featurized_next, terminal, action_mask)
+        final_reward = torch.tensor([reward + custom_reward])
+
+        replay_memory.push(obs_trainee_featurized, action, final_reward, obs_trainee_featurized_next,
+                           torch.tensor([store_terminal], dtype=torch.bool), action_mask)
 
         # optimize model if minimum size of replay memory is filled
         if len(replay_memory) > min_memory_size and steps % train_freq == 0:
@@ -270,7 +276,7 @@ def train(device_name: str = "cuda",
                 target_network.load_state_dict(policy_network.state_dict())
 
         # keep track of cumulative reward for the stats
-        cumulative_reward += reward.item()
+        cumulative_reward += final_reward.item()
 
         if terminal:
             episode_count += 1
@@ -278,7 +284,7 @@ def train(device_name: str = "cuda",
                 env.render()
             env.close()
 
-            wins += 1 if reward.item() - custom_reward > 0 else 0
+            wins += 1 if env_reward - custom_reward > 0 else 0
             cumulative_pickups += trainee.picked_up_items
             cumulative_new_tiles += max(0, len(reward_shaper.visited_positions) - 1)
 
@@ -289,6 +295,7 @@ def train(device_name: str = "cuda",
             obs_opponent = state[opponent_id]
             reward_shaper.reset_episode(obs_trainee['position'])
             obs_trainee_featurized = featurize_simple(obs_trainee, reward_shaper.recent_positions)
+            action_mask = af.action_mask(obs_trainee)
 
             if episode_count % save_n_epochs == 0:
                 torch.save(policy_network.state_dict(), model_path)
