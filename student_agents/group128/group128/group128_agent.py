@@ -6,18 +6,8 @@ from gymnasium import spaces
 
 from pommerman import agents
 
-from . import net_input
-from . import net_architecture
-from . import util
-
-ACTION_NAMES = {
-    0: "Stop",
-    1: "Up",
-    2: "Down",
-    3: "Left",
-    4: "Right",
-    5: "Bomb"
-}
+from . import net_input, net_architecture, util
+from .action_filter import action_mask
 
 class Group128Agent(agents.BaseAgent):
     """
@@ -80,11 +70,14 @@ class Group128Agent(agents.BaseAgent):
             Right (4): Move right on the board.
             Bomb (5): Lay a bomb.
         """
+        if isinstance(obs, tuple):
+            obs = obs[0]
+
         obs_featurized: torch.Tensor = net_input.featurize_simple(obs).to(self.device)
 
         with torch.no_grad():
             actions: torch.Tensor = self.model(obs_featurized)
-            mask = torch.tensor(util.action_mask(obs)).to(self.device)
+            mask = torch.tensor(action_mask(obs)).to(self.device)
             best_action = actions.masked_fill(~mask, float("-inf")).argmax().item()
 
         # print(f"Agent {self.agent_id} selected action {ACTION_NAMES[int(best_action)]} ({best_action})")

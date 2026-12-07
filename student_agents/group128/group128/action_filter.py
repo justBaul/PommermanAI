@@ -5,11 +5,12 @@ import numpy as np
 from group128.util import bomb_will_reach
 from pommerman import characters, constants, forward_model, utility
 
+INF = float("inf")
 
 class Board:
 
     # see group128_agent.py for description for obs
-    def __init__(self, obs, agent_id=None):
+    def __init__(self, obs):
         self.board: np.ndarray = np.array(obs['board'], copy=True)
         self.bomb_blast_strength: np.ndarray = np.array(
             obs['bomb_blast_strength'], copy=True, dtype=np.int32)
@@ -18,9 +19,9 @@ class Board:
         self.position = tuple(obs['position'])
         self.enemies = [constants.Item(e) for e in obs['enemies']]
         self._obs = dict(obs)
-        self._agent_id = (
-            int(self.board[self.position]) - constants.Item.Agent0.value
-            if agent_id is None else agent_id)
+        # infer agent id from enemies if not provided
+        enemy_ids = {constants.Item(e).value - constants.Item.Agent0.value for e in obs['enemies']}
+        self.agent_id, = set(range(4)) - enemy_ids
 
     def bomb_positions(self):
         return np.argwhere(self.bomb_blast_strength > 0)
@@ -49,13 +50,13 @@ class Board:
             found = np.argwhere(self.board == agent_value)
             if len(found):
                 positions[agent_id] = tuple(found[0])
-        positions[self._agent_id] = self.position
+        positions[self.agent_id] = self.position
 
         for agent_id, agent in enumerate(agents):
             position = positions.get(agent_id, (0, 0))
             agent.set_start_position(position)
             agent.reset()
-            if agent_id == self._agent_id:
+            if agent_id == self.agent_id:
                 agent.ammo = self._obs['ammo']
                 agent.blast_strength = self._obs['blast_strength']
                 agent.can_kick = self._obs['can_kick']
@@ -95,7 +96,7 @@ class Board:
             ))
         }
         actions = [constants.Action.Stop.value] * num_agents
-        actions[self._agent_id] = action.value
+        actions[self.agent_id] = action.value
 
         next_board, agents, bombs, items, flames = forward_model.ForwardModel.step(
             actions,
@@ -126,27 +127,41 @@ class Board:
         next_obs = dict(self._obs)
         next_obs.update({
             'board': next_board,
-            'position': agents[self._agent_id].position,
-            'ammo': agents[self._agent_id].ammo,
-            'blast_strength': agents[self._agent_id].blast_strength,
-            'can_kick': agents[self._agent_id].can_kick,
+            'position': agents[self.agent_id].position,
+            'ammo': agents[self.agent_id].ammo,
+            'blast_strength': agents[self.agent_id].blast_strength,
+            'can_kick': agents[self.agent_id].can_kick,
             'bomb_blast_strength': bomb_blast_strength,
             'bomb_life': bomb_life,
             'bomb_moving_direction': bomb_moving_direction,
             'flame_life': flame_life,
         })
-        return Board(next_obs, agent_id=self._agent_id), tuple(next_obs['position'])
+        return Board(next_obs), tuple(next_obs['position'])
 
-    def is_threatened(self, position):
-        for row, col in self.bomb_positions():
-            blast_strength = self.bomb_blast_strength[row, col]
-            if bomb_will_reach(self.board, (row, col), position, blast_strength):
-                return True
-
-        return False
+    # def is_threatened(self, position):
+    #     for row, col in self.bomb_positions():
+    #         blast_strength = self.bomb_blast_strength[row, col]
+    #         if bomb_will_reach(self.board, (row, col), position, blast_strength):
+    #             return True
+    #
+    #     return False
 
     def is_currently_exploding(self, position):
         return self.flame_life[position] > 0
+
+    # returns the latest and earliest bomb life that will reach the given position
+    def max_min_bomb_covering(self, position):
+        latest_bomb_life = -INF
+        earliest_bomb_life = INF
+
+        for row, col in self.bomb_positions():
+            blast_strength = self.bomb_blast_strength[row, col]
+            if bomb_will_reach(self.board, (row, col), position, blast_strength):
+                bomb_life = self.bomb_life[row, col]
+                latest_bomb_life = max(latest_bomb_life, bomb_life)
+                earliest_bomb_life = min(earliest_bomb_life, bomb_life)
+
+        return latest_bomb_life, earliest_bomb_life
 
     def valid_neighbors(self, position):
         neighbors = []
@@ -159,7 +174,7 @@ class Board:
         return neighbors
 
     def min_bomb_life(self, position):
-        min_life = float("inf")
+        min_life = INF
         for row, col in self.bomb_positions():
             blast_strength = self.bomb_blast_strength[row, col]
             if bomb_will_reach(self.board, (row, col), position, blast_strength):
@@ -168,46 +183,68 @@ class Board:
 
 # https://arxiv.org/pdf/1907.11788 Algorithm 1
 # returns the minimum number of moves needed to escape from position using DFS
-def min_evade_step(board, position, visited):
-    # already outside all bomb explosion ranges
-    if not board.is_threatened(position):
+def min_evade_step(board, position, visited, elapsed):
+
+    if board.is_currently_exploding(position):
+        return INF
+
+    # u, l <- FindMaxMinBombCovering(board, p)
+    latest_bomb_life, earliest_bomb_life = (
+        board.max_min_bomb_covering(position)
+    )
+
+    if latest_bomb_life == -INF: # u = -inf
+        # no bomb covers this position
         return 0
 
-    # no viable escape
-    if board.is_currently_exploding(position):
-        return float("inf")
+    elif elapsed >= latest_bomb_life: # |history| >= u
+        # bomb would have exploded upon arrival
+        if elapsed > latest_bomb_life + 2: # |history| > u + 2
+            return 0 # 2 is flame life, they have disappeared
+        else:
+            return INF # flames still there
 
-    best = float("inf")
+    elif elapsed >= earliest_bomb_life: # |history| >= l
+        if elapsed > earliest_bomb_life + 2: # |history| > l + 2
+            return 0
+        else:
+            return INF
 
-    for neighbor in board.valid_neighbors(position):
+    min_steps = INF
+
+    for neighbor in board.valid_neighbors(position): # this algorithm does not allow stopping for escape
         if neighbor in visited:
             continue
 
         steps = 1 + min_evade_step(
             board,
             neighbor,
-            visited | {neighbor}
+            visited | {neighbor},
+            elapsed + 1
         )
 
-        best = min(best, steps)
+        min_steps = min(min_steps, steps)
 
-    return best
+    return min_steps
 
 # https://arxiv.org/pdf/1907.11788 Algorithm 1
 # checks how many steps to safety each action needs and only keeps ones that make it in time
 # if no action is safe, the one that requires the least steps is returned
 def get_safe_actions(board: Board, position, actions):
     safe_actions = []
-    safest_action = (None, float("inf")) # (action, escape_steps)
+    safest_action = (constants.Action.Stop, INF) # (action, escape_steps)
 
     for action in actions:
         next_board, next_position = board.apply(action)
+
+        elapsed = 2 if action in [constants.Action.Stop, constants.Action.Bomb] else 1
 
         # minimum moves needed to escape
         escape_steps = min_evade_step(
             next_board,
             next_position,
-            {next_position}
+            {next_position},
+            elapsed
         )
 
         # time until the next relevant explosion

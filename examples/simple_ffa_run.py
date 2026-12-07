@@ -1,6 +1,7 @@
 """An example to show how to set up an pommerman game programmatically"""
 import time
 import pommerman
+import test_action_mask
 from pommerman import agents
 import os
 
@@ -18,7 +19,9 @@ def main():
     # Create a set of agents
     agent_list = [
         Group128Agent(),
+        # test_action_mask.RandomAgent(use_mask=True),
         # CustomAgent(),
+        # agents.DummyAgent(),
         agents.SimpleAgent(),
         # VerySimpleAgent(),
         # agents.SimpleAgent(),

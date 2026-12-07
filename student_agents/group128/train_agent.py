@@ -15,6 +15,7 @@ import os
 import numpy as np
 
 from group128 import util
+from group128 import action_filter as af
 from group128.net_input import featurize_simple
 from group128.net_architecture import DQN
 from group128.replay_memory import ReplayMemory, Transition
@@ -201,7 +202,7 @@ def train(device_name: str = "cuda",
         if len(replay_memory) > min_memory_size and epsilon > eps_end:
             epsilon -= eps_dec
 
-        action_mask = util.action_mask(obs_trainee)
+        action_mask = af.action_mask(obs_trainee)
 
         action = select_action(policy_network, device, obs_trainee_featurized,
                                epsilon, env.action_space.n, action_mask)
@@ -217,7 +218,7 @@ def train(device_name: str = "cuda",
 
         current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
         obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
-        next_action_mask = util.action_mask(current_state[trainee_id])
+        next_action_mask = af.action_mask(current_state[trainee_id])
 
         # preparing transition (s, a, r, s', terminal, next_action_mask) to be stored in replay buffer
         reward = float(reward[trainee_id]) + custom_reward
