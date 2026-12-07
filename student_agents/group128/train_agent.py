@@ -20,6 +20,7 @@ from group128.net_input import featurize_simple
 from group128.net_architecture import DQN
 from group128.replay_memory import ReplayMemory, Transition
 from group128.reward_shaping import RewardShaper
+from pommerman import constants
 
 
 def select_action(policy_network: torch.nn.Module, device: torch.device, obs: torch.Tensor,
@@ -116,14 +117,15 @@ def train(device_name: str = "cuda",
           load_model: bool = False,
           save_n_epochs: int = 100,
           target_update: int = 1000,
+          train_freq: int = 4,
           episodes: int = 10000,
-          lr: float = 1e-3,
+          lr: float = 1e-4,
           memory_size: int = 100000,
           min_memory_size: int = 10000,
           render: bool = False,
           eps_start: float = 1.0,
           eps_end: float = 0.05,
-          eps_dec: float = 0.00001,
+          eps_dec: float = 3.2e-6, # ~300k steps
           batch_size: int = 128,
           gamma: float = 0.99,
           print_n_epochs: int = 50) -> None:
@@ -137,6 +139,7 @@ def train(device_name: str = "cuda",
         load_model: specify if model should be loaded
         save_n_epochs: determines interval how often model is saved
         target_update: interval to update target network (in updates)
+        train_freq: how frequently to optimize the model (train every n steps)
         episodes: number of episodes to train
         lr: learning rate
         memory_size: maximum size of replay memory
@@ -166,6 +169,7 @@ def train(device_name: str = "cuda",
     # featurize observations, such that they can be fed to a neural network
     obs_trainee_featurized = featurize_simple(obs_trainee)
     obs_size = obs_trainee_featurized.size()
+    action_mask = af.action_mask(obs_trainee)  # compute action mask for the first state
 
     # create both the policy and the target network
     num_boards = obs_size[1]
@@ -188,10 +192,15 @@ def train(device_name: str = "cuda",
     # epsilon is needed to control the amount of exploration
     epsilon = eps_start
 
+    steps = 0
     update_count = 0
     cumulative_reward = 0.0
+    cumulative_pickups = 0
+    cumulative_bombs = 0
+    cumulative_new_tiles = 0
     wins = 0
     reward_shaper = RewardShaper()
+    reward_shaper.reset_episode(obs_trainee['position'])
 
     # training loop
     while episode_count <= episodes:
@@ -202,8 +211,6 @@ def train(device_name: str = "cuda",
         if len(replay_memory) > min_memory_size and epsilon > eps_end:
             epsilon -= eps_dec
 
-        action_mask = af.action_mask(obs_trainee)
-
         action = select_action(policy_network, device, obs_trainee_featurized,
                                epsilon, env.action_space.n, action_mask)
 
@@ -213,22 +220,42 @@ def train(device_name: str = "cuda",
         # getting action of opponent
         actions[opponent_id] = opponent.act(obs_opponent, env.action_space.n)
 
-        # calculate custom reward before taking the step
-        custom_reward = reward_shaper.get_custom_reward(trainee, obs_trainee, action.item())
+        # Save the confirmed pickup-counter before executing an action
+        picked_up_before = trainee.picked_up_items
 
+        # calculate specific reward before taking the step
+        specific_reward = reward_shaper.get_specific_reward(trainee, obs_trainee, action.item())
+
+        # the actual env step
         current_state, reward, terminal, truncated, info = env.step(actions.astype(int).tolist())
-        obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
-        next_action_mask = af.action_mask(current_state[trainee_id])
+        steps += 1
 
-        # preparing transition (s, a, r, s', terminal, next_action_mask) to be stored in replay buffer
+        obs_trainee_featurized_next = featurize_simple(current_state[trainee_id])
+        action_mask = af.action_mask(current_state[trainee_id])
+
+        if action.item() == constants.Action.Bomb.value:
+            cumulative_bombs += 1
+
+        pickup_reward = reward_shaper.get_pickup_reward(
+            picked_up_before,
+            trainee.picked_up_items,
+        )
+
+        exploration_reward = reward_shaper.get_exploration_reward(
+            current_state[trainee_id]['position'],
+            trainee.is_alive,
+        )
+
+        # preparing transition (s, a, r, s', terminal, action_mask) to be stored in replay buffer
+        custom_reward = specific_reward + pickup_reward + exploration_reward
         reward = float(reward[trainee_id]) + custom_reward
         reward = torch.tensor([reward])
         terminal = torch.tensor([terminal], dtype=torch.bool)
         replay_memory.push(obs_trainee_featurized, action, reward,
-                           obs_trainee_featurized_next, terminal, next_action_mask)
+                           obs_trainee_featurized_next, terminal, action_mask)
 
         # optimize model if minimum size of replay memory is filled
-        if len(replay_memory) > min_memory_size:
+        if len(replay_memory) > min_memory_size and steps % train_freq == 0:
             optimize_model(optimizer, policy_network, target_network, device,
                            replay_memory, batch_size, gamma)
             update_count += 1
@@ -247,6 +274,8 @@ def train(device_name: str = "cuda",
             env.close()
 
             wins += 1 if reward.item() - custom_reward > 0 else 0
+            cumulative_pickups += trainee.picked_up_items
+            cumulative_new_tiles += max(0, len(reward_shaper.visited_positions) - 1)
 
             # create new randomized environment
             env, trainee, trainee_id, opponent, opponent_id = util.create_training_env()
@@ -254,6 +283,7 @@ def train(device_name: str = "cuda",
             obs_trainee = state[trainee_id]
             obs_opponent = state[opponent_id]
             obs_trainee_featurized = featurize_simple(obs_trainee)
+            reward_shaper.reset_episode(obs_trainee['position'])
 
             if episode_count % save_n_epochs == 0:
                 torch.save(policy_network.state_dict(), model_path)
@@ -264,10 +294,16 @@ def train(device_name: str = "cuda",
                       f"avg_R: {cumulative_reward / print_n_epochs:6.2f}, "
                       f"wr: {(wins / print_n_epochs) * 100:4.1f}%, "
                       f"ε: {epsilon:.4f}, "
+                      f"avg_pickups: {cumulative_pickups / print_n_epochs:6.2f}, "
+                      f"avg_bombs: {cumulative_bombs / print_n_epochs:6.2f}, "
+                      f"avg_new_tiles: {cumulative_new_tiles / print_n_epochs:6.2f}, "
                       f"mem_size: {len(replay_memory):5d}")
 
                 cumulative_reward = 0.0
                 wins = 0
+                cumulative_pickups = 0
+                cumulative_bombs = 0
+                cumulative_new_tiles = 0
 
         else:
             obs_trainee_featurized = obs_trainee_featurized_next

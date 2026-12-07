@@ -2,7 +2,7 @@ from typing import Any
 
 import numpy as np
 
-from group128.util import bomb_will_reach
+from student_agents.group128.group128.util import bomb_will_reach
 from pommerman import characters, constants, forward_model, utility
 
 INF = float("inf")

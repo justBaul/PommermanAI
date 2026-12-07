@@ -1,13 +1,13 @@
 """An example to show how to set up an pommerman game programmatically"""
 import time
 import pommerman
-import test_action_mask
+from student_agents.group128 import test_action_mask
 from pommerman import agents
 import os
 
 from student_agents.learning_agent.learning_agent import learning_agent
 from student_agents.very_simple_agent.very_simple_agent import very_simple_agent
-from group128.group128_agent import Group128Agent
+from student_agents.group128.group128.group128_agent import Group128Agent
 from student_agents.very_simple_agent.very_simple_agent.very_simple_agent import VerySimpleAgent
 
 

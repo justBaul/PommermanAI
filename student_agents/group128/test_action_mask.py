@@ -5,7 +5,7 @@ import numpy as np
 import pommerman
 
 # from group128.util import action_mask
-from group128.action_filter import action_mask
+from student_agents.group128.group128.action_filter import action_mask
 from pommerman.agents import DummyAgent, BaseAgent
 
 
